@@ -112,9 +112,9 @@ $$;
 
 create or replace function _game_topics() returns text[]
 language sql immutable as $$
-  select array['mult','distrib','div','addsub','order','numline','divis',
-               'fracline','fracvis','fracops','word',
-               'lines','tri','quad','area','chart','mix']
+  select array['mult','distrib','div','shortdiv','addsub','order','numline','divis',
+               'fracline','fracvis','fracops','fracunlike','complete1','fracword','estimate','word',
+               'lines','quadcls','quad','tri','area','chart','mix']
 $$;
 
 -- Sunday 00:00 of the current week, Israel time
@@ -183,7 +183,7 @@ begin
   if streak >= 3 then nb := _game_award(p_player, 'streak3', nb); end if;
   if streak >= 7 then nb := _game_award(p_player, 'streak7', nb); end if;
   if three >= 3 then nb := _game_award(p_player, 'stars3', nb); end if;
-  if three >= 16 then nb := _game_award(p_player, 'all_stars', nb); end if;
+  if three >= array_length(_game_topics(), 1) - 1 then nb := _game_award(p_player, 'all_stars', nb); end if;
   if total_xp >= 500 then nb := _game_award(p_player, 'xp500', nb); end if;
   if total_xp >= 2000 then nb := _game_award(p_player, 'xp2000', nb); end if;
   if (select count(*) from game_progress where player_id = p_player and best_stars = 3
