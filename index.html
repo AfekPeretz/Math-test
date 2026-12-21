@@ -154,12 +154,15 @@ table.t td.l{text-align:right}
 .foot{margin-top:18px;text-align:center;font-weight:700;font-size:14px}
 @media print{
   @page{size:A4;margin:12mm 10mm}
-  body{background:#fff}
-  .top,.panel,.pv-bar{display:none!important}
+  html,body{background:#fff!important;background-image:none!important}
+  :root{padding:0!important}
+  .top,.panel,.pv-bar,#genTabs,#game,#confetti{display:none!important}
   .app{padding:0;max-width:none}
   .layout{display:block}
   .scaler{height:auto!important;overflow:visible}
   .scaler>.sheet{position:static;transform:none!important;box-shadow:none;width:auto;padding:0}
+  .sheet,.sheet *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .sheet .part,.sheet .key li.kt{break-after:avoid;page-break-after:avoid}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -980,6 +983,24 @@ function freshSeed(){
     const dup=qs.filter(q=>old.has(q)).length;if(dup<bestDup){best=seed;bestDup=dup}if(!dup)break}
   return best;
 }
+/* one canvas per A4 page, each about 3 million pixels: far under every browser's canvas limit */
+async function pagedPdf(sh){
+  const pageH=sh.getBoundingClientRect().width*275/192,n=Math.max(1,Math.ceil((sh.scrollHeight-2)/pageH));
+  const wrap=document.createElement('div'),inner=sh.cloneNode(true);inner.removeAttribute('id');
+  wrap.style.cssText=`width:192mm;height:${Math.floor(pageH)-1}px;overflow:hidden;background:#fff`;wrap.append(inner);
+  sh.parentElement.append(wrap);
+  const opt={margin:[10,9,12,9],image:{type:'jpeg',quality:.95},html2canvas:{scale:2,backgroundColor:'#ffffff',scrollX:0,scrollY:0},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:[]}};
+  try{
+    let pdf=null;
+    for(let i=0;i<n;i++){
+      status(`מכין עמוד ${i+1} מתוך ${n}…`);inner.style.marginTop=(-i*pageH)+'px';
+      if(!pdf){pdf=await html2pdf().set(opt).from(wrap).toPdf().get('pdf');continue}
+      const c=await html2pdf().set(opt).from(wrap).toCanvas().get('canvas');
+      pdf.addPage();pdf.addImage(c.toDataURL('image/jpeg',.95),'JPEG',9,10,192,192*c.height/c.width);c.width=c.height=0;
+    }
+    return pdf.output('blob');
+  }finally{wrap.remove()}
+}
 /* insert spacers so no question crosses an A4 page edge; the answer key starts on a new page */
 function paginate(sh,sp){
   const pageH=sh.getBoundingClientRect().width*275/192;
@@ -1001,7 +1022,15 @@ function splitWords(root){
   nodes.forEach(n=>{const rtl=!n.parentElement.closest('.ltr'),parts=n.data.split(rtl?/(\s+|[()])/:/(\s+)/);if(parts.filter(t=>t.trim()).length<2&&parts.length<2)return;
     const f=document.createDocumentFragment();parts.forEach(t=>{if(!t)return;if(!t.trim())f.append(t);else{const sp=document.createElement('span');sp.textContent=rtl&&(t==='('||t===')')?(t==='('?')':'('):t;f.append(sp)}});n.replaceWith(f)});
 }
+/* outside Claude the browser's own print makes the PDF: real text, any length */
+function printPdf(){
+  const t=document.title;document.title=`${(state.title||'מבחן').replace(/[\\/:*?"<>|]/g,'')} כיתה ה`;
+  status('בחלון שנפתח בחרו „שמירה כ-PDF”. באייפון: לחצו על שיתוף ואז „שמירה בקבצים”.','ok');
+  const back=()=>{document.title=t;removeEventListener('afterprint',back)};addEventListener('afterprint',back);
+  setTimeout(()=>{try{window.print()}catch(e){status('הדפדפן לא פתח את חלון ההדפסה. נסו מתפריט הדפדפן: הדפסה.','err')}setTimeout(back,60000)},60);
+}
 async function downloadPdf(){
+  if(!IN_CLAUDE)return printPdf();
   const btn=$('pdfBtn');btn.disabled=true;status('מכין קובץ PDF…');
   try{
     if(!downloads&&IN_CLAUDE){status('בתצוגה הזו אי אפשר להוריד קבצים. היכנסו ל-claude.ai או פתחו את גרסת האתר העצמאית.','err');return}
@@ -1015,7 +1044,7 @@ async function downloadPdf(){
     try{
       sh.style.transform='none';sh.style.width='192mm';sh.style.padding='0';sh.style.boxShadow='none';
       if(!sh.closest('.ltr'))splitWords(sh);paginate(sh,sp);sx=window.scrollX;sy=window.scrollY;window.scrollTo(0,0);
-      blob=await html2pdf().set({margin:[10,9,12,9],image:{type:'jpeg',quality:.95},html2canvas:{scale:2,backgroundColor:'#ffffff',scrollX:0,scrollY:0},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:'legacy'}}).from(sh).outputPdf('blob')
+      blob=await pagedPdf(sh)
     }finally{P.fillText=orig;sp.forEach(e=>e.remove());sh.style.cssText=prev;render();window.scrollTo(sx,sy)}
     const name=`${(state.title||'מבחן').replace(/[\\/:*?"<>|]/g,'')} כיתה ה.pdf`;
     if(!downloads){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);status('הקובץ ירד. פתחו אותו כדי להדפיס.','ok');return}
@@ -1025,7 +1054,7 @@ async function downloadPdf(){
   finally{btn.disabled=false}
 }
 $('pdfBtn').addEventListener('click',downloadPdf);
-if(!IN_CLAUDE){$('printBtn').hidden=false;$('printBtn').addEventListener('click',()=>window.print())}
+if(!IN_CLAUDE)$('pdfBtn').textContent='PDF / הדפסה';
 $('modeTest').addEventListener('click',()=>{state.mode='test';if($('title').value==='דף עבודה – הכנה למבחן')$('title').value='מבחן במתמטיקה';syncSegs();settingsChanged()});
 $('modeWs').addEventListener('click',()=>{state.mode='ws';if($('title').value==='מבחן במתמטיקה')$('title').value='דף עבודה – הכנה למבחן';syncSegs();settingsChanged()});
 $('presetSeg').addEventListener('click',e=>{const b=e.target.closest('button[data-preset]');if(!b)return;const p=PRESETS.find(x=>x.id===b.dataset.preset);
